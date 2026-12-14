@@ -290,10 +290,21 @@ class SiteHandler(BaseHTTPRequestHandler):
             if len(date) != 10 or status not in ("in_progress", "completed", "incomplete"):
                 self.send_json(400, {"error": "Проверь дату и статус тренировки"})
                 return
-            notes = json.dumps(data.get("done", []), ensure_ascii=False)
+            plan_day = max(1, min(int(data.get("plan_day", 1)), 7))
+            performed_date = str(data.get("performed_date", date))
+            notes = json.dumps({"done": data.get("done", []), "plan_day": plan_day, "performed_date": performed_date}, ensure_ascii=False)
             now = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
             with connect_database() as db:
-                old = db.execute("SELECT id, started_at FROM workout_sessions WHERE user_id=? AND scheduled_date=?", (user["id"], date)).fetchone()
+                candidates = db.execute("SELECT id, notes FROM workout_sessions WHERE user_id=? AND scheduled_date=?", (user["id"], date)).fetchall()
+                old = None
+                for candidate in candidates:
+                    try:
+                        payload = json.loads(candidate["notes"] or "[]")
+                        if not isinstance(payload, list) and payload.get("plan_day") == plan_day:
+                            old = candidate
+                            break
+                    except (ValueError, AttributeError):
+                        pass
                 if old:
                     db.execute("UPDATE workout_sessions SET status=?, notes=?, started_at=COALESCE(started_at, ?), completed_at=? WHERE id=?", (status, notes, now, now if status == "completed" else None, old["id"]))
                     workout_id = old["id"]
