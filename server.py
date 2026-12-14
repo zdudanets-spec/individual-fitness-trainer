@@ -202,6 +202,15 @@ class SiteHandler(BaseHTTPRequestHandler):
             with connect_database() as db:
                 rows = db.execute("SELECT id, scheduled_date, status, started_at, completed_at, notes FROM workout_sessions WHERE user_id=? ORDER BY scheduled_date DESC, id DESC", (user["id"],)).fetchall()
             self.send_json(200, {"workouts": [dict(row) for row in rows]})
+        elif path == "/api/habit":
+            user = self.current_user()
+            if not user:
+                self.send_json(401, {"error": "Войдите в аккаунт"})
+                return
+            date = str(urlsplit(self.path).query.split("date=", 1)[-1][:10])
+            with connect_database() as db:
+                row = db.execute("SELECT water_ml, steps FROM daily_habits WHERE user_id=? AND entry_date=?", (user["id"], date)).fetchone()
+            self.send_json(200, {"habit": dict(row) if row else {"water_ml": 0, "steps": 0}})
         else:
             self.send_json(404, {"error": "Страница не найдена"})
 
@@ -292,6 +301,21 @@ class SiteHandler(BaseHTTPRequestHandler):
                     db.execute("INSERT INTO workout_sessions (user_id, scheduled_date, started_at, completed_at, status, notes) VALUES (?, ?, ?, ?, ?, ?)", (user["id"], date, now, now if status == "completed" else None, status, notes))
                     workout_id = db.execute("SELECT last_insert_rowid()").fetchone()[0]
             self.send_json(200, {"status": "saved", "workout_id": workout_id})
+        elif path == "/api/habit":
+            user = self.current_user()
+            if not user:
+                self.send_json(401, {"error": "Войдите в аккаунт"})
+                return
+            date = str(data.get("date", ""))
+            try:
+                water = max(0, min(int(data.get("water", 0)), 20000))
+                steps = max(0, min(int(data.get("steps", 0)), 200000))
+                if len(date) != 10: raise ValueError
+                with connect_database() as db:
+                    db.execute("INSERT INTO daily_habits(user_id,entry_date,water_ml,steps) VALUES(?,?,?,?) ON CONFLICT(user_id,entry_date) DO UPDATE SET water_ml=excluded.water_ml,steps=excluded.steps", (user["id"], date, water, steps))
+                self.send_json(200, {"status": "saved"})
+            except (ValueError, sqlite3.Error):
+                self.send_json(400, {"error": "Проверь данные привычек"})
         else:
             self.send_json(404, {"error": "Адрес не найден"})
 
